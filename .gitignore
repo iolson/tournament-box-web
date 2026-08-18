@@ -1,0 +1,12 @@
+# Local configuration & secrets — never commit these
+.env
+.env.backup.*
+
+# Runtime data (demos, uploads, db volumes if bind-mounted)
+/data/
+
+# Editor / OS cruft
+.DS_Store
+*.swp
+.idea/
+.vscode/

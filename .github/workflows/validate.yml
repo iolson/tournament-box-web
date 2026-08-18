@@ -1,0 +1,29 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint setup.sh
+        run: sudo apt-get update && sudo apt-get install -y shellcheck && shellcheck setup.sh
+
+      - name: Validate docker compose config
+        run: |
+          cp .env.example .env
+          # Fill placeholders so interpolation resolves during validation.
+          sed -i 's|^HOST_URL=.*|HOST_URL=http://192.168.1.50|' .env
+          sed -i 's|^STEAM_API_KEY=.*|STEAM_API_KEY=dummy|' .env
+          sed -i 's|^SUPER_ADMINS=.*|SUPER_ADMINS=76561198000000000|' .env
+          sed -i 's|^DBKEY=.*|DBKEY=0123456789abcdef0123456789abcdef|' .env
+          sed -i 's|^SHARED_SECRET=.*|SHARED_SECRET=dummysecret|' .env
+          sed -i 's|^DB_PASSWORD=.*|DB_PASSWORD=dummy|' .env
+          sed -i 's|^DB_ROOT_PASSWORD=.*|DB_ROOT_PASSWORD=dummy|' .env
+          sed -i 's|^REDIS_PASSWORD=.*|REDIS_PASSWORD=dummy|' .env
+          docker compose config

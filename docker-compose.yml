@@ -1,0 +1,126 @@
+# Full "tournament box" web stack: MariaDB + Redis + G5API (backend) + G5V (frontend)
+# tied together behind a single nginx reverse proxy. Only the proxy is published to
+# the host; everything else talks over the internal `get5` network.
+#
+# Configure everything in .env (copy .env.example, or just run ./setup.sh).
+
+services:
+  db:
+    image: mariadb:11
+    container_name: tbox-db
+    restart: unless-stopped
+    networks:
+      - get5
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: get5
+      MARIADB_USER: get5
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_AUTO_UPGRADE: "1"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    container_name: tbox-redis
+    restart: unless-stopped
+    networks:
+      - get5
+    environment:
+      # Exposed inside the container so both the server command and the
+      # healthcheck can read it. ($$ keeps Compose from expanding it here.)
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  g5api:
+    image: ghcr.io/phlexplexico/g5api:latest
+    container_name: tbox-g5api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - get5
+    volumes:
+      # Demos and other uploaded public assets persist here.
+      - ./data/public:/Get5API/public
+    environment:
+      NODE_ENV: production
+      PORT: 3301
+      # The URL players/admins reach this box on. Steam login + game servers use these.
+      HOSTNAME: ${HOST_URL}
+      CLIENTHOME: ${HOST_URL}
+      APIURL: ${HOST_URL}/api
+      # Secrets
+      DBKEY: ${DBKEY}
+      STEAMAPIKEY: ${STEAM_API_KEY}
+      SHAREDSECRET: ${SHARED_SECRET}
+      # Database (talks to the `db` service over the internal network)
+      SQLHOST: db
+      SQLPORT: 3306
+      SQLUSER: get5
+      SQLPASSWORD: ${DB_PASSWORD}
+      DATABASE: get5
+      # Admins (comma-separated SteamID64s)
+      ADMINS: ${ADMINS}
+      SUPERADMINS: ${SUPER_ADMINS}
+      # Redis
+      REDISURL: redis://:${REDIS_PASSWORD}@redis:6379
+      REDISTTL: 86400
+      USEREDIS: "true"
+      # Behaviour
+      UPLOADDEMOS: ${UPLOAD_DEMOS:-true}
+      LOCALLOGINS: ${LOCAL_LOGINS:-false}
+      QUEUETTL: 3600
+      SERVERPINGTO: 5000
+      SERVERPROVIDER: local
+
+  g5v:
+    image: ghcr.io/phlexplexico/g5v:latest
+    container_name: tbox-g5v
+    restart: unless-stopped
+    depends_on:
+      - g5api
+    networks:
+      - get5
+
+  proxy:
+    image: nginx:stable-alpine
+    container_name: tbox-proxy
+    restart: unless-stopped
+    depends_on:
+      - g5v
+      - g5api
+    networks:
+      - get5
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./reverse-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+
+networks:
+  get5:
+    driver: bridge
+
+volumes:
+  db_data:
+  redis_data:
